@@ -36,8 +36,7 @@
 <pre id="raw" hidden></pre>
 
 <script>
-// เปิดผ่าน server.py จะยิงผ่าน proxy ในเครื่อง ถ้าเปิดไฟล์ตรงๆ จะยิงไป EasySlip เอง (อาจติด CORS)
-const BASE = location.protocol === 'file:' ? 'https://api.easyslip.com/v2' : '/v2';
+const BASE = 'https://api.easyslip.com/v2';
 const $ = id => document.getElementById(id);
 
 $('file').onchange = () => {
@@ -75,8 +74,7 @@ async function call(path, options) {
     $('status').textContent = 'สำเร็จ';
     return body.data;
   } catch (err) {
-    $('status').textContent = 'เชื่อมต่อไม่ได้: ' + err.message +
-      (location.protocol === 'file:' ? ' — ลองเปิดผ่าน server.py แทน (ดู README)' : '');
+    $('status').textContent = 'เชื่อมต่อไม่ได้: ' + err.message;
     return null;
   } finally {
     $('verify').disabled = $('info').disabled = false;
