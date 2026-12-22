@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ทดลองตรวจสลิป EasySlip</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 24px auto; padding: 0 16px; line-height: 1.6; }
+  label { display: block; margin-top: 12px; }
+  input[type=password] { width: 100%; padding: 8px; box-sizing: border-box; }
+  button { margin-top: 16px; margin-right: 8px; padding: 8px 16px; cursor: pointer; }
+  img { max-width: 240px; display: block; margin-top: 8px; }
+  pre { background: #f4f4f4; padding: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  table { border-collapse: collapse; margin-top: 12px; width: 100%; }
+  td { border: 1px solid #ddd; padding: 6px 8px; vertical-align: top; }
+  #status { font-weight: bold; margin-top: 16px; }
+</style>
+</head>
+<body>
+<h1>ทดลองตรวจสลิป</h1>
+
+<label>API Key (จากหน้า dashboard ของ EasySlip)
+  <input type="password" id="key" autocomplete="off">
+</label>
+<label>รูปสลิป (JPEG, PNG, GIF, WebP ไม่เกิน 4 MB)
+  <input type="file" id="file" accept="image/jpeg,image/png,image/gif,image/webp">
+</label>
+<img id="preview" alt="" hidden>
+<label><input type="checkbox" id="dup" checked> ตรวจสลิปซ้ำ</label>
+
+<button id="verify">ตรวจสลิป (ใช้โควตา)</button>
+<button id="info">ทดสอบ API Key / ดูโควตา</button>
+
+<div id="status" role="status"></div>
+<table id="summary"></table>
+<pre id="raw" hidden></pre>
+
+<script>
+// เปิดผ่าน server.py จะยิงผ่าน proxy ในเครื่อง ถ้าเปิดไฟล์ตรงๆ จะยิงไป EasySlip เอง (อาจติด CORS)
+const BASE = location.protocol === 'file:' ? 'https://api.easyslip.com/v2' : '/v2';
+const $ = id => document.getElementById(id);
+
+$('file').onchange = () => {
+  const f = $('file').files[0];
+  $('preview').hidden = !f;
+  if (f) $('preview').src = URL.createObjectURL(f);
+};
+
+function addRow(label, value) {
+  const tr = $('summary').insertRow();
+  tr.insertCell().textContent = label;
+  tr.insertCell().textContent = value ?? '-';
+}
+
+async function call(path, options) {
+  $('summary').textContent = '';
+  $('raw').hidden = true;
+  const key = $('key').value.trim();
+  if (!key) { $('status').textContent = 'กรุณาใส่ API Key ก่อน'; return null; }
+
+  $('status').textContent = 'กำลังส่ง...';
+  $('verify').disabled = $('info').disabled = true;
+  try {
+    const res = await fetch(BASE + path, { ...options, headers: { Authorization: 'Bearer ' + key } });
+    const text = await res.text();
+    let body = null;
+    try { body = JSON.parse(text); } catch {}
+    $('raw').textContent = body ? JSON.stringify(body, null, 2) : text;
+    $('raw').hidden = false;
+    if (!res.ok || !body?.success) {
+      const e = body?.error;
+      $('status').textContent = `ไม่สำเร็จ (HTTP ${res.status}) ${e?.code ?? ''} ${e?.message ?? body?.message ?? ''}`;
+      return null;
+    }
+    $('status').textContent = 'สำเร็จ';
+    return body.data;
+  } catch (err) {
+    $('status').textContent = 'เชื่อมต่อไม่ได้: ' + err.message +
+      (location.protocol === 'file:' ? ' — ลองเปิดผ่าน server.py แทน (ดู README)' : '');
+    return null;
+  } finally {
+    $('verify').disabled = $('info').disabled = false;
+  }
+}
+
+$('verify').onclick = async () => {
+  const f = $('file').files[0];
+  if (!f) { $('status').textContent = 'กรุณาเลือกรูปสลิปก่อน'; return; }
+  if (f.size > 4 * 1024 * 1024) { $('status').textContent = 'ไฟล์ใหญ่เกิน 4 MB'; return; }
+
+  const form = new FormData();
+  form.append('checkDuplicate', String($('dup').checked));
+  form.append('image', f);
+
+  const data = await call('/verify/bank', { method: 'POST', body: form });
+  if (!data) return;
+
+  const s = data.rawSlip ?? {};
+  const who = p => [
+    p?.account?.name?.th || p?.account?.name?.en,
+    p?.bank?.short || p?.bank?.name,
+    p?.account?.bank?.account || p?.account?.proxy?.account
+  ].filter(Boolean).join(' / ') || '-';
+
+  if (data.isDuplicate) $('status').textContent = 'ตรวจได้ แต่เป็นสลิปซ้ำ (เคยตรวจแล้ว)';
+  addRow('จำนวนเงิน (บาท)', data.amountInSlip);
+  addRow('ผู้โอน', who(s.sender));
+  addRow('ผู้รับ', who(s.receiver));
+  addRow('วันเวลาโอน', s.date ? new Date(s.date).toLocaleString('th-TH') : '-');
+  addRow('เลขอ้างอิง', s.transRef);
+};
+
+$('info').onclick = async () => {
+  const data = await call('/info');
+  if (!data) return;
+  const q = data.application?.quota;
+  addRow('ชื่อแอป', data.application?.name);
+  addRow('แพ็กเกจ', data.product?.name);
+  addRow('โควตาใช้ไป', q?.used);
+  addRow('โควตาคงเหลือ', q ? q.remaining ?? 'ไม่จำกัด' : '-');
+};
+</script>
+</body>
+</html>
